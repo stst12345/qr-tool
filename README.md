@@ -111,3 +111,7 @@ LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu python3 tests/test_ui.
 2. **애드센스 슬롯 발급** — 위 표의 `0000000001~0000000003` 을 실제 슬롯 ID로 바꾸고 주석을 해제.
 3. **배포** — 이 작업에서는 GitHub 푸시·Cloudflare Pages 연결을 하지 않았습니다(로컬 완성본만).
    표준 파이프라인(GitHub 새 저장소 → Cloudflare Pages → `*.1yeol.com` DNS → 광고 송출 확인)은 메인 에이전트가 진행하세요.
+
+## 배포 완료 (2026-12-16)
+- 라이브: https://qr.1yeol.com (GitHub `stst12345/qr-tool` → Cloudflare Pages `qr-tool`)
+- 애드센스 슬롯 3개 반영: 상단 디스플레이 `9062924497` / 중간 인아티클 `8291613350` / 하단 멀티플렉스 `9394096986` (`adsbygoogle.js` 로더 활성화, placeholder 박스 제거)
