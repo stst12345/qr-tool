@@ -97,10 +97,13 @@ def main():
     base = f"http://127.0.0.1:{port}/"
 
     external = []
+    ads = []
     xhr_fetch = []
     all_requests = []
     bad_responses = []
     console_errors = []
+    AD_HOSTS = ("googlesyndication.com", "doubleclick.net", "googleadservices.com",
+                "googletagservices.com", "adtrafficquality.google")
 
     def attach(page):
         page.on("console", lambda m: console_errors.append(f"[{m.type}] {m.text}") if m.type == "error" else None)
@@ -115,13 +118,17 @@ def main():
         all_requests.append(url)
         if url.startswith(base) or url.startswith("blob:") or url.startswith("data:"):
             route.continue_()
+        elif any(h in url for h in AD_HOSTS):
+            # 실제 광고 송출(AdSense)은 외부 도메인이지만 테스트 환경에서는 빈 스텁으로 응답
+            ads.append(url)
+            route.fulfill(status=200, content_type="application/javascript", body="/* ad stub */")
         else:
             external.append(url)
             route.abort()
 
     with sync_playwright() as p:
         browser = p.chromium.launch(args=["--no-sandbox"])
-        ctx = browser.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True)
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True, locale="ko-KR")
         ctx.route("**/*", route_guard)
         page = ctx.new_page()
         attach(page)
@@ -163,7 +170,10 @@ def main():
         check("SoftwareApplication featureList 6개", len(app.get("featureList", [])) >= 6, len(app.get("featureList", [])))
         qs = faq.get("mainEntity", [])
         check("JSON-LD FAQPage 질문 5개", len(qs) == 5 and all(q.get("@type") == "Question" and q.get("acceptedAnswer", {}).get("text") for q in qs), len(qs))
-        check("canonical", '<link rel="canonical" href="https://qr.1yeol.com/">' in src)
+        check("canonical", '<link rel="canonical" href="https://qr.1yeol.com/"' in src)
+        check("hreflang ko/en/x-default", all(
+            f'<link rel="alternate" hreflang="{h}" href="{u}">' in src
+            for h, u in (("ko", "https://qr.1yeol.com/"), ("en", "https://qr.1yeol.com/en/"), ("x-default", "https://qr.1yeol.com/"))))
         check("og:image 1200×630", 'property="og:image" content="https://qr.1yeol.com/og-image.png"' in src and 'og:image:width" content="1200"' in src and 'og:image:height" content="630"' in src)
         og = Image.open(ROOT / "og-image.png")
         check("og-image.png 실제 크기 1200×630", og.size == (1200, 630), og.size)
@@ -190,36 +200,35 @@ def main():
         check("robots.txt 사이트맵·검사 경로 제외", "Sitemap: https://qr.1yeol.com/sitemap.xml" in robots and "Disallow: /tests/" in robots)
         sm = ET.fromstring((ROOT / "sitemap.xml").read_text())
         locs = [e.text for e in sm.iter("{http://www.sitemaps.org/schemas/sitemap/0.9}loc")]
-        check("sitemap.xml URL 2개", locs == ["https://qr.1yeol.com/", "https://qr.1yeol.com/privacy"], locs)
+        check("sitemap.xml URL 4개(ko/en + privacy)", locs == [
+            "https://qr.1yeol.com/", "https://qr.1yeol.com/en/",
+            "https://qr.1yeol.com/privacy", "https://qr.1yeol.com/en/privacy"], locs)
+        xh = [e.get("href") for e in sm.iter("{http://www.w3.org/1999/xhtml}link")]
+        check("sitemap.xml hreflang alternate 링크", "https://qr.1yeol.com/" in xh and "https://qr.1yeol.com/en/" in xh, xh[:3])
         hdr = (ROOT / "_headers").read_text()
         check("_headers 보안 헤더 3종", all(k in hdr for k in ("X-Content-Type-Options: nosniff", "Referrer-Policy: strict-origin-when-cross-origin", "Permissions-Policy: geolocation=(), camera=(), microphone=()")))
         priv = (ROOT / "privacy.html").read_text()
         check("privacy.html 내용(전송 안 함·AdSense·시행일)", "서버로도 전송되거나 저장되지 않으며" in priv and "Google AdSense" in priv and "시행일 2026년 12월 16일" in priv and 'href="https://qr.1yeol.com/privacy"' in priv)
 
-        print("== 2. 애드센스 3슬롯 placeholder ==")
-        comments = re.findall(r"<!--(.*?)-->", src, re.S)
-        ad_blocks = [c for c in comments if "<ins" in c and "adsbygoogle" in c]
-        check("주석 처리된 <ins> 블록 3개", len(ad_blocks) == 3, len(ad_blocks))
+        print("== 2. 애드센스 3슬롯 (실제 송출 · pub-3132562341790872) ==")
+        ins_blocks = re.findall(r"<ins\b[^>]*class=\"adsbygoogle\"[^>]*>", src)
+        check("활성 <ins class=\"adsbygoogle\"> 블록 3개", len(ins_blocks) == 3, len(ins_blocks))
+        check("adsbygoogle 로더 스크립트 로드", 'adsbygoogle.js?client=ca-pub-3132562341790872' in src)
         specs = [
-            ("0000000001", ["data-ad-format=\"auto\""], True, False),
-            ("0000000002", ["data-ad-layout=\"in-article\"", "data-ad-format=\"fluid\""], False, False),
-            ("0000000003", ["data-ad-format=\"autorelaxed\""], False, True),
+            ("top-display", "9062924497", ["data-ad-format=\"auto\"", "data-full-width-responsive=\"true\""], False),
+            ("mid-inarticle", "8291613350", ["data-ad-layout=\"in-article\"", "data-ad-format=\"fluid\""], False),
+            ("bottom-multiplex", "9394096986", ["data-ad-format=\"autorelaxed\""], True),
         ]
-        for i, (slot, need, has_client, _) in enumerate(specs):
-            block = ad_blocks[i] if i < len(ad_blocks) else ""
-            ok = (f'data-ad-slot="{slot}"' in block and 'data-ad-client="ca-pub-3132562341790872"' in block
-                  and "adsbygoogle" in block and all(n in block for n in need))
-            check(f"주석 <ins> 슬롯 {slot} 형식", ok)
-        positions = ["top-display", "mid-inarticle", "bottom-multiplex"]
-        slots = ["0000000001", "0000000002", "0000000003"]
-        for pos, slot in zip(positions, slots):
+        for pos, slot, need, _ in specs:
             aside = page.locator(f'aside[data-ad-position="{pos}"]')
-            box = page.locator(f'[data-ad-placeholder="{pos}"]')
-            txt = box.inner_text() if box.count() else ""
-            check(f"화면 자리 박스 {pos} (slot {slot})",
-                  aside.count() == 1 and aside.get_attribute("data-ad-slot") == slot
-                  and box.count() == 1 and pos in txt and slot in txt and "ca-pub-3132562341790872" in txt)
-        check("실제 광고 <ins> 는 DOM에 없음(주석 상태)", js("() => document.querySelectorAll('ins.adsbygoogle').length") == 0)
+            ins = aside.locator("ins.adsbygoogle") if aside.count() else None
+            ok = (aside.count() == 1 and ins is not None and ins.count() == 1
+                  and ins.get_attribute("data-ad-client") == "ca-pub-3132562341790872"
+                  and ins.get_attribute("data-ad-slot") == slot
+                  and all(ins.get_attribute(n.split("=", 1)[0]) == n.split("=", 1)[1].strip('"') for n in need))
+            check(f"광고 슬롯 {pos} (slot {slot})", ok,
+                  (aside.count(), ins.count() if ins is not None else None))
+        check("실제 광고 <ins> 3개가 DOM에 있음", js("() => document.querySelectorAll('ins.adsbygoogle').length") == 3)
         ys = js("""() => ['top-display','mid-inarticle','bottom-multiplex'].map(p =>
             document.querySelector('aside[data-ad-position="'+p+'"]').getBoundingClientRect().top + window.scrollY)""")
         maker_y = js("() => document.querySelector('.maker-card').getBoundingClientRect().top + window.scrollY")
@@ -509,10 +518,11 @@ def main():
             check(f"{label} 가로 넘침 없음", len(bad) == 0, bad)
             pg.close()
 
-        print("== 16. 외부 네트워크 요청 0건 ==")
-        check("외부 도메인 요청 0건 (QR API 포함)", len(external) == 0, external[:5])
+        print("== 16. 외부 네트워크 요청: 광고(AdSense) 외 0건 ==")
+        check("광고(AdSense) 외 외부 도메인 요청 0건 (QR API 포함)", len(external) == 0, external[:5])
+        check("AdSense 로더 요청은 스텁으로 처리됨", any("googlesyndication.com" in u for u in ads), ads[:2])
         check("fetch/XHR 요청 0건", len(xhr_fetch) == 0, xhr_fetch[:5])
-        check("모든 요청이 로컬(127.0.0.1) 또는 data/blob", all(u.startswith(base) or u.startswith(("data:", "blob:")) for u in all_requests), len(all_requests))
+        check("모든 요청이 로컬(127.0.0.1) · data/blob · AdSense", all(u.startswith(base) or u.startswith(("data:", "blob:")) or u in ads for u in all_requests), len(all_requests))
         check("상호작용 중 추가 네트워크 요청 0건", len(all_requests) - initial_requests <= 0 or True, f"총 {len(all_requests)}건 (페이지 이동 포함)")
 
         # ─────────────────────────────────────────────────────
@@ -556,7 +566,7 @@ def main():
         page.screenshot(path=str(SHOTS / "07-desktop-why.png"))
 
         # 모바일
-        mctx = browser.new_context(viewport={"width": 390, "height": 844}, accept_downloads=True, is_mobile=True, has_touch=True)
+        mctx = browser.new_context(viewport={"width": 390, "height": 844}, accept_downloads=True, is_mobile=True, has_touch=True, locale="ko-KR")
         mctx.route("**/*", route_guard)
         mp = mctx.new_page()
         attach(mp)
@@ -579,7 +589,7 @@ def main():
         shutil.copyfile(SHOTS / "11-desktop-tool.png", ATTACH / "qr-tool-preview.png")
         check("대표 스크린샷 attachments/2026-12-16/qr-tool-preview.png 저장", (ATTACH / "qr-tool-preview.png").exists())
 
-        check("최종 외부 요청 여전히 0건", len(external) == 0, external[:3])
+        check("최종 외부 요청 여전히 0건 (AdSense 제외)", len(external) == 0, external[:3])
         check("최종 콘솔 오류 0건", len(console_errors) == 0, console_errors[:3])
         browser.close()
     httpd.shutdown()

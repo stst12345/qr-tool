@@ -2,6 +2,7 @@
 
 서버 전송·광고 리다이렉트·만료 없이 **100% 브라우저 안에서** 바로 만들어지는 정적 QR코드 생성기입니다.
 입력한 값은 어디로도 전송되지 않고, 외부 QR API도 호출하지 않습니다(외부 요청 0건). 서버비 0원, 회원가입 0.
+**한국어(KR) / 영어(EN) 완전 다국어** — 헤더 `KR / EN` 토글로 즉시 전환되고, `/en/` 정적 영문 페이지와 `hreflang`·sitemap 으로 글로벌 검색 노출까지 지원합니다.
 
 - **링크(URL)** — 웹사이트·유튜브·인스타·네이버 지도 주소 (`https://` 자동 보정, http/https만 허용)
 - **매장 와이파이(Wi-Fi)** — SSID + 비밀번호 + 보안방식(WPA/WEP/없음) + 숨김 SSID → `WIFI:T:WPA;S:...;P:...;;` 표준 포맷 자동 생성, 특수문자(`\ ; , : "`) 자동 이스케이프
@@ -15,21 +16,27 @@
 ## 파일 구성
 
 ```
-index.html            메인 (생성기 · 직답 설명 · 정적/동적 비교표 · Wi-Fi 3단계 · FAQ 5개 · 광고 자리 3개)
-style.css             디자인 시스템 (인디고 계열 브랜드, 반응형, A4 인쇄 스타일)
-app.js                페이로드 생성 · Canvas/SVG 렌더 · 다운로드 · 인쇄 (네트워크 전송 없음)
+index.html            메인 (KR 정적 · 생성기 · 직답 설명 · 정적/동적 비교표 · Wi-Fi 3단계 · FAQ 5개 · 광고 3슬롯)
+style.css             디자인 시스템 (인디고 계열 브랜드, KR/EN 토글, 반응형, A4 인쇄 스타일)
+app.js                페이로드 생성 · Canvas/SVG 렌더 · 다운로드 · 인쇄 (네트워크 전송 없음, i18n 문구 연동)
+i18n-data.js          KR/EN UI 문구 사전 (window.QR_I18N, 313키 × 2언어)
+i18n.js               언어 결정 우선순위 · 즉시 전환 · title/meta/JSON-LD/URL 갱신 · localStorage 저장
+en/index.html         정적 영어 메인 (/en/ — lang=en, 영문 title/meta/JSON-LD, hreflang·canonical)
+en/privacy.html       정적 영어 개인정보처리방침 (/en/privacy)
+tools/build_en.py     i18n-data.js 사전으로 en/ 정적 HTML 생성기 (--check 지원)
 vendor/qrcode.min.js  qrcode(=node-qrcode) 1.4.4 브라우저 번들 (MIT, 로컬 번들 — CDN 요청 없음)
 vendor/qrcode.LICENSE qrcode 라이선스 원문
-privacy.html          개인정보처리방침 (입력값 미전송·미저장, QR 내용의 공개성, AdSense 쿠키 고지)
+privacy.html          개인정보처리방침 (입력값 미전송·미저장, 언어 설정만 localStorage, QR 내용의 공개성, AdSense 쿠키 고지)
 ads.txt               google.com, pub-3132562341790872, DIRECT, f08c47fec0942fa0
 robots.txt            sitemap.xml, /tests/ · /tools/ 크롤링 제외
-sitemap.xml           https://qr.1yeol.com/ , https://qr.1yeol.com/privacy
+sitemap.xml           ko/en + privacy 4개 URL · xhtml:link hreflang alternate
 _headers              보안 헤더 + 캐시 헤더 (Cloudflare Pages)
 og-image.png          og:image 1200×630 (실제 QR 합성)
 tools/make_og.py      og-image.png 생성 스크립트
 tests/test_core.py    QR 생성 로직 단위 테스트 77건
-tests/test_ui.py      Playwright UI 테스트 135건 + 스크린샷 11장
-screenshots/          PC·모바일·인쇄 미리보기 스크린샷
+tests/test_ui.py      Playwright UI 테스트 136건 + 스크린샷 11장
+tests/test_i18n.py    KR/EN 전환 · 영문 정적 SEO · 모바일 테스트 165건
+screenshots/          PC·모바일·인쇄·영문 미리보기 스크린샷
 ```
 
 ## 동작 방식
@@ -44,74 +51,55 @@ screenshots/          PC·모바일·인쇄 미리보기 스크린샷
 | 파일 이름 | `qr-{tab}-{slug}-{size}px.png`, `qr-{tab}-{slug}.svg` | 예: `qr-url-naver-com-300px.png` |
 
 미리보기 캔버스는 480px로 그려 CSS로 260px까지 줄여 보여주고, 다운로드할 때 선택한 크기로 다시 렌더링합니다.
-`localStorage`·`sessionStorage`·쿠키는 쓰지 않습니다. 새로고침하면 입력값이 사라집니다.
+입력값은 저장하지 않으며(리프레시 시 사라짐) `sessionStorage`·쿠키도 쓰지 않습니다. `localStorage`에는 사용자가 고른 화면 언어(`qr_lang` = `ko`/`en`)만 저장됩니다.
+
+## 다국어 (KR / EN) · 글로벌 SEO
+
+- **언어 결정 우선순위**: 1) URL `?lang=ko|en` · 경로 `/en` → 2) `localStorage.qr_lang` → 3) `navigator.language` (`ko`로 시작하지 않으면 기본 `en`)
+- **헤더 토글**: 우측 상단 `KR / EN` 세그먼트 버튼. 클릭 즉시 `<html lang>` · `document.title` · `<meta name="description">` · OG/Twitter 메타 · 화면 전체 문구 · JSON-LD(FAQ 포함) · canonical/og:url 이 전환되고, `localStorage.qr_lang` 에 저장되며 `history.pushState` 로 경로가 `/` ↔ `/en/` 로 맞춰집니다.
+- **정적 영문 페이지**: `en/index.html`(`/en/`) · `en/privacy.html`(`/en/privacy`). 소스는 `index.html` · `privacy.html` · `i18n-data.js` 이며 `python3 tools/build_en.py` 로 재생성합니다(런타임은 `i18n.js` 가 같은 사전을 적용).
+- **번역 범위**: 탭·입력 placeholder·힌트·보안/크기/오류복원등급 옵션·색상 프리셋·다운로드/인쇄 버튼·실시간 상태/메타/오류 문구·계좌 안내문 payload·직답/비교표/3단계/FAQ·푸터·A4 인쇄 안내판·개인정보처리방침까지 100%.
+- **hreflang**: ko(`https://qr.1yeol.com/`) · en(`https://qr.1yeol.com/en/`) · x-default(`https://qr.1yeol.com/`) — 메인·privacy 양쪽에 `<link rel="alternate">` + `sitemap.xml` 의 `xhtml:link`.
+- **JSON-LD**: 한국어 `ko-KR`(0 KRW) / 영어 `en`(0 USD) 각각 별도 정적 JSON-LD, 화면 FAQ 문구와 일치.
 
 ## SEO · GEO(AI 인용) 구조
 
-- `SoftwareApplication` + `FAQPage` JSON-LD (`@graph`) — `offers` price 0 KRW, `featureList` 6개
-- FAQ 5개는 화면의 `<details>` 내용과 **글자까지 동일** (테스트로 대조)
+- `SoftwareApplication` + `FAQPage` JSON-LD (`@graph`) — `offers` price 0, `featureList` 6개
+- FAQ 5개는 화면의 `<details>` 내용과 **글자까지 동일** (테스트로 대조 — ko/en 모두)
 - 직답 섹션: “왜 무료 QR 생성기는 나중에 유료로 바뀌거나 만료되나요?” → 만료는 리다이렉트 서버에 의존하는 동적 QR의 문제, 이 도구는 무늬 안에 직접 넣는 정적 QR이라는 설명
 - 정적 QR vs 동적 QR 비교표 9행, 매장 Wi-Fi QR 만드는 법 3단계 + 인쇄 팁
-- canonical · og:image(1200×630) · twitter card · sitemap · robots
+- canonical · hreflang(ko/en/x-default) · og:image(1200×630) · twitter card · sitemap · robots
 
-## 애드센스 3슬롯 placeholder (위치·형식별 분리)
+## 애드센스 3슬롯 (활성 · 위치·형식별 분리)
 
-게시자 ID `ca-pub-3132562341790872`. **실제 슬롯 ID는 아직 발급하지 않았으므로 `<ins>`·로더 스크립트는 전부 HTML 주석 상태**이고,
-화면에는 점선 자리 박스(`data-ad-placeholder`)만 보입니다. 지금 상태에서는 광고 관련 외부 요청도 0건입니다.
+게시자 ID `ca-pub-3132562341790872`. 2026-12-19 송출 활성화 상태이며 KR(`index.html`)·EN(`en/index.html`) 동일하게 유지합니다.
 
-| 위치 | 화면 자리 | placeholder 슬롯 ID | 형식 |
+| 위치 | `data-ad-position` | 슬롯 ID | 형식 |
 | --- | --- | --- | --- |
-| 히어로 아래 · 도구 위 | `top-display` | `0000000001` | 디스플레이 `data-ad-format="auto"` + `data-full-width-responsive="true"` |
-| 직답 섹션 아래 · 비교표 앞 | `mid-inarticle` | `0000000002` | 인아티클 `data-ad-layout="in-article" data-ad-format="fluid"` |
-| FAQ 아래 · 푸터 위 | `bottom-multiplex` | `0000000003` | 멀티플렉스 `data-ad-format="autorelaxed"` |
+| 히어로 아래 · 도구 위 | `top-display` | `9062924497` | 디스플레이 `data-ad-format="auto"` + `data-full-width-responsive="true"` |
+| 직답 섹션 아래 · 비교표 앞 | `mid-inarticle` | `8291613350` | 인아티클 `data-ad-layout="in-article" data-ad-format="fluid"` |
+| FAQ 아래 · 푸터 위 | `bottom-multiplex` | `9394096986` | 멀티플렉스 `data-ad-format="autorelaxed"` |
 
-활성화 방법:
-1. AdSense에서 위치별 슬롯을 발급받아 `index.html` 의 주석 3곳(`0000000001~0000000003`)에서 `data-ad-slot` 을 실제 ID로 교체
-2. `<head>` 의 `adsbygoogle.js` 로더 주석과 각 슬롯의 `<ins>…</ins><script>…push({})</script>` 주석을 해제
-3. 점선 자리 박스(`.ad-slot-box` 를 담은 `aside`)는 실제 광고 영역으로 바꾸거나 제거
-
-## 검증 결과 (2026-12-16)
+## 검증 결과 (2026-12-20)
 
 ```bash
-LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu python3 tests/test_core.py
-LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu python3 tests/test_ui.py
+LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu python3 tests/test_core.py   # 77/77
+LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu python3 tests/test_ui.py     # 136/136
+LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu python3 tests/test_i18n.py   # 165/165
+python3 tools/build_en.py --check                                                      # en/ 최신 확인
 ```
 
 의존성: `playwright`(chromium), `pillow`, `zxing-cpp`(QR 디코드 검증), `pypdf`(인쇄 PDF 쪽 수 검증).
 
-**단위 테스트 77/77 통과** (`tests/test_core.py`)
-- URL 정규화 14건 (`naver.com`→`https://naver.com/`, `javascript:`·`data:`·`ftp:` 거부, 한글 경로 퍼센트 인코딩)
-- Wi-Fi 이스케이프 `\;` `\,` `\:` `\\` `\"` 및 `WPA`/`WEP`/`nopass`/`H:true` 포맷, 한글 SSID, 오류 케이스
-- vCard 3.0(CRLF, `N:성;이름;;;`, `ADR;TYPE=WORK:;;…;;;;`, 필드 이스케이프), 계좌 안내문, 텍스트(한글·줄바꿈·이모지)
-- Canvas: 300/600/1200px 정확한 크기·2색만 사용·모서리 배경색·쿼이어트 존 4모듈·색 대체, L/M/Q/H 버전 차이(v5→v8), H등급 중앙 20% 가려도 복원
-- SVG: `viewBox="0 0 33 33"`, 색상 반영, 래스터화 후 디코드 일치
-- zxing-cpp 로 **실제 디코드 왕복**: URL, Wi-Fi(이스케이프 포함), 한글 텍스트(이모지), vCard, 계좌 안내문 모두 바이트 일치
-- 명도 대비(흑백 21:1, 프리셋 4종 7.95~12.99:1), 콘솔 오류 0
+- **test_core 77건**: QRCore 순수 함수·Canvas/SVG 렌더·zxing-cpp 디코드 왕복(한국어 기본 로케일 ko-KR).
+- **test_ui 136건**: 4개 탭·PNG/SVG 다운로드·A4 인쇄 PDF 1장·반응형 5종류(1440~360)·SEO/GEO·활성 애드센스 3슬롯(게시자·슬롯 ID·형식·위치 순서) · AdSense 외 외부 요청 0 · 콘솔 오류 0.
+- **test_i18n 165건**: 언어 우선순위 14케이스, `/en/` 정적 페이지 한글 0·영문 메타·hreflang·JSON-LD=화면 FAQ, 영문 동적 문구·오류·계좌 payload·PNG 디코드, KR↔EN 토글(즉시 전환·URL·localStorage·reload 유지), privacy 토글, 영문 360/390/768 가로 넘침 없음.
 
-**UI 테스트 135/135 통과** (`tests/test_ui.py`)
-- 4개 탭 입력 → 실시간 생성 → 미리보기 캔버스 디코드 일치, 위험한 URL 거부
-- PNG 300/600/1200px 다운로드(파일명·크기·디코드), 네이비 프리셋 2색 검증, 저대비 경고, H등급 버전 증가
-- Wi-Fi 특수문자·숨김·개방형·WEP·비밀번호 누락 오류·한글 SSID 600px PNG 디코드
-- 텍스트 한글·이모지 SVG 다운로드(색 `#0b5d3b`, 래스터화 디코드 일치)
-- vCard 전체 필드·CRLF, 계좌 안내문, 모드 전환 시 입력 유지
-- A4 안내판: `window.print` 호출, 제목·자동 제목, SSID·비밀번호 표시, 안내판 QR SVG 디코드, 인쇄 모드에서 본문 숨김, PDF **A4 1장**
-- **외부 도메인 요청 0건 · fetch/XHR 0건** (모든 요청이 127.0.0.1 로컬), 콘솔·페이지 오류 0, 4xx/5xx 0, 저장소·쿠키 미사용
-- 1440 / 1024 / 768 / 390 / 360px 모두 가로 넘침 없음 (6개 상태 각각)
-- SEO/GEO: JSON-LD 2종, FAQ 5개 화면=구조화데이터 문장 일치, 비교표 9행, 3단계
-- 애드센스: 주석 `<ins>` 3블록(슬롯·형식·게시자 ID), 화면 자리 박스 3개, 실제 `<ins>` DOM 0개, 광고 위치 순서
-
-스크린샷 (`screenshots/`): `01-desktop-first`, `02-desktop-full`, `03-desktop-wifi`, `04-desktop-contact`,
-`05-desktop-print`, `06-desktop-faq`, `07-desktop-why`, `08-mobile-first`, `09-mobile-wifi`, `10-mobile-full`, `11-desktop-tool`.
+스크린샷 (`screenshots/`): `01`~`11` (KR 데스크톱·모바일·인쇄) + `12-en-mobile-360`, `13-en-mobile-390`, `14-en-desktop-first`, `15-en-desktop-tool`.
 대표 스크린샷은 `attachments/2026-12-16/qr-tool-preview.png`.
 
-## 배포 전에 사람이 정할 것
-
-1. **도메인** — `https://qr.1yeol.com/` 로 가정해 canonical·og:url·sitemap·robots·privacy.html 을 작성했습니다.
-   실제 2차 도메인이 다르면 `index.html`, `privacy.html`, `sitemap.xml`, `robots.txt` 의 주소를 치환하세요.
-2. **애드센스 슬롯 발급** — 위 표의 `0000000001~0000000003` 을 실제 슬롯 ID로 바꾸고 주석을 해제.
-3. **배포** — 이 작업에서는 GitHub 푸시·Cloudflare Pages 연결을 하지 않았습니다(로컬 완성본만).
-   표준 파이프라인(GitHub 새 저장소 → Cloudflare Pages → `*.1yeol.com` DNS → 광고 송출 확인)은 메인 에이전트가 진행하세요.
-
-## 배포 완료 (2026-12-16)
+## 배포
 - 라이브: https://qr.1yeol.com (GitHub `stst12345/qr-tool` → Cloudflare Pages `qr-tool`)
-- 애드센스 슬롯 3개 반영: 상단 디스플레이 `9062924497` / 중간 인아티클 `8291613350` / 하단 멀티플렉스 `9394096986` (`adsbygoogle.js` 로더 활성화, placeholder 박스 제거)
+- 영문: https://qr.1yeol.com/en/ , https://qr.1yeol.com/en/privacy
+- 애드센스 슬롯 3개 활성: 상단 디스플레이 `9062924497` / 중간 인아티클 `8291613350` / 하단 멀티플렉스 `9394096986`
+- 2026-12-20 KR/EN 다국어·정적 영문 페이지·hreflang·sitemap 반영 배포.
